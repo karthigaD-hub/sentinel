@@ -7,6 +7,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+import pytest_asyncio
 from sqlalchemy import delete
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
@@ -20,7 +21,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="DATABASE_URL not set; persistence tests need Postgres")
 
 
-@pytest.fixture
+@pytest_asyncio.fixture
 async def db_session():
     test_engine = create_async_engine(os.environ["DATABASE_URL"])
     maker = async_sessionmaker(test_engine, expire_on_commit=False)
@@ -72,26 +73,26 @@ async def test_indexed_chunks_survive_process_restart(db_session):
     texts = ["persistence probe alpha record", "persistence probe beta record"]
     vectors = np.eye(2, 4, dtype=np.float32)
     try:
-        async with db_session as session:
-            document = RAGDocument(source=source, external_id="probe", title="probe", content=" ".join(texts), metadata_json={}, content_hash="probe")
-            session.add(document)
-            await session.flush()
-            rows = [
-                RAGChunk(
-                    document_id=document.id,
-                    chunk_index=i,
-                    source=source,
-                    external_id="probe",
-                    text=text,
-                    text_hash=normalized_hash(text),
-                    embedding=[float(v) for v in vectors[i]],
-                    embedding_model=embedding_service.model_name,
-                    metadata_json={},
-                )
-                for i, text in enumerate(texts)
-            ]
-            await store.replace_document_chunks(session, document.id, rows)
-            await session.commit()
+        session = db_session
+        document = RAGDocument(source=source, external_id="probe", title="probe", content=" ".join(texts), metadata_json={}, content_hash="probe")
+        session.add(document)
+        await session.flush()
+        rows = [
+            RAGChunk(
+                document_id=document.id,
+                chunk_index=i,
+                source=source,
+                external_id="probe",
+                text=text,
+                text_hash=normalized_hash(text),
+                embedding=[float(v) for v in vectors[i]],
+                embedding_model=embedding_service.model_name,
+                metadata_json={},
+            )
+            for i, text in enumerate(texts)
+        ]
+        await store.replace_document_chunks(session, document.id, rows)
+        await session.commit()
 
         status = _fresh_process_status()
         assert source in status["ingested_sources"]
@@ -108,14 +109,14 @@ async def test_real_embedding_ingest_and_search_after_restart(db_session):
 
     source = f"pytest-real-{uuid.uuid4().hex[:8]}"
     try:
-        async with db_session as session:
-            result = await rag_service.ingest(session, RAGDocumentCreate(
-                source=source,
-                external_id="T1059",
-                title="Command and scripting interpreter",
-                content="T1059 Command and Scripting Interpreter: adversaries abuse PowerShell and shell interpreters to execute commands.",
-                metadata={},
-            ))
+        session = db_session
+        result = await rag_service.ingest(session, RAGDocumentCreate(
+            source=source,
+            external_id="T1059",
+            title="Command and scripting interpreter",
+            content="T1059 Command and Scripting Interpreter: adversaries abuse PowerShell and shell interpreters to execute commands.",
+            metadata={},
+        ))
         assert result.status == "created"
         assert result.chunks_indexed >= 1
 
